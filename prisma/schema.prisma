@@ -1,0 +1,205 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  phone             String        @unique
+  name              String?
+  email             String?
+  role              UserRole      @default(CLIENT)
+  isActive          Boolean       @default(true) @map("is_active")
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  
+  appointments      Appointment[]
+  paymentsMade      Payment[]     @relation("CustomerPayments")
+  paymentsReceived  Payment[]     @relation("ProcessedPayments")
+
+  @@map("users")
+}
+
+model Calendar {
+  id              String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name            String
+  serviceType     ServiceType         @map("service_type")
+  description     String?
+  durationMinutes Int                 @map("duration_minutes")
+  bufferMinutes   Int                 @default(0) @map("buffer_minutes")
+  color           String              @default("#4CAF50")
+  isActive        Boolean             @default(true) @map("is_active")
+  createdAt       DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  
+  availabilityRules AvailabilityRule[]
+  timeSlots         TimeSlot[]
+  appointments      Appointment[]
+
+  @@map("calendars")
+}
+
+model AvailabilityRule {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  calendarId  String    @map("calendar_id") @db.Uuid
+  dayOfWeek   Int       @map("day_of_week")
+  startTime   DateTime    @map("start_time") @db.Time(6)
+  endTime     DateTime    @map("end_time") @db.Time(6)
+  isAvailable Boolean   @default(true) @map("is_available")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  
+  calendar    Calendar  @relation(fields: [calendarId], references: [id], onDelete: Cascade)
+
+  @@unique([calendarId, dayOfWeek, startTime])
+  @@map("availability_rules")
+}
+
+model TimeSlot {
+  id          String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  calendarId  String          @map("calendar_id") @db.Uuid
+  slotStart   DateTime        @map("slot_start") @db.Timestamptz(6)
+  slotEnd     DateTime        @map("slot_end") @db.Timestamptz(6)
+  status      TimeSlotStatus  @default(AVAILABLE)
+  createdAt   DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+  
+  calendar     Calendar       @relation(fields: [calendarId], references: [id], onDelete: Cascade)
+  appointments Appointment[]
+
+  @@unique([calendarId, slotStart])
+  @@index([calendarId, slotStart, status])
+  @@index([status, slotStart])
+  @@map("time_slots")
+}
+
+model Appointment {
+  id                    String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId                String            @map("user_id") @db.Uuid
+  calendarId            String            @map("calendar_id") @db.Uuid
+  timeSlotId            String            @map("time_slot_id") @db.Uuid
+  status                AppointmentStatus @default(PENDING_CONFIRMATION)
+  consultationType      ConsultationType  @map("consultation_type")
+  isFirstConsultation   Boolean           @map("is_first_consultation")
+  confirmationDeadline  DateTime          @map("confirmation_deadline") @db.Timestamptz(6)
+  confirmedAt           DateTime?         @map("confirmed_at") @db.Timestamptz(6)
+  cancelledAt           DateTime?         @map("cancelled_at") @db.Timestamptz(6)
+  cancellationReason    String?           @map("cancellation_reason")
+  rescheduleCount       Int               @default(0) @map("reschedule_count")
+  notes                 String?
+  createdAt             DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+  
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  calendar  Calendar  @relation(fields: [calendarId], references: [id], onDelete: Cascade)
+  timeSlot  TimeSlot  @relation(fields: [timeSlotId], references: [id], onDelete: Cascade)
+  payments  Payment[]
+
+  @@index([userId, status])
+  @@index([timeSlotId])
+  @@index([status, confirmationDeadline])
+  @@map("appointments")
+}
+
+model Payment {
+  id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  appointmentId   String        @map("appointment_id") @db.Uuid
+  userId          String        @map("user_id") @db.Uuid
+  amount          Decimal       @db.Decimal(10, 2)
+  paymentType     PaymentType   @map("payment_type")
+  paymentMethod   PaymentMethod @map("payment_method")
+  status          PaymentStatus @default(PENDING)
+  stripePaymentId String?       @map("stripe_payment_id")
+  processedBy     String?       @map("processed_by") @db.Uuid
+  processedAt     DateTime?     @map("processed_at") @db.Timestamptz(6)
+  receiptUrl      String?       @map("receipt_url")
+  metadata        Json?         @db.JsonB
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  
+  appointment     Appointment   @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  customer        User          @relation("CustomerPayments", fields: [userId], references: [id], onDelete: Cascade)
+  processor       User?         @relation("ProcessedPayments", fields: [processedBy], references: [id])
+
+  @@index([appointmentId])
+  @@index([userId, status])
+  @@index([status, createdAt])
+  @@map("payments")
+}
+
+model BlockedDate {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  date        DateTime @db.Date
+  reason      String
+  description String?
+  calendarIds String[] @map("calendar_ids") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@unique([date])
+  @@map("blocked_dates")
+}
+
+model SystemConfig {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  key         String   @unique
+  value       Json     @db.JsonB
+  description String?
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("system_config")
+}
+
+enum UserRole {
+  ADMIN
+  CLIENT
+}
+
+enum ServiceType {
+  NEW_PRESENCIAL
+  NEW_ONLINE
+  FOLLOWUP_PRESENCIAL
+  FOLLOWUP_ONLINE
+}
+
+enum TimeSlotStatus {
+  AVAILABLE
+  BOOKED
+  BLOCKED
+}
+
+enum AppointmentStatus {
+  PENDING_CONFIRMATION
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum ConsultationType {
+  DEPORTIVA
+  ESTETICA
+  CLINICA
+}
+
+enum PaymentType {
+  DEPOSIT
+  BALANCE
+  FULL
+}
+
+enum PaymentMethod {
+  STRIPE
+  TRANSFER
+  CASH
+  OTHER
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
